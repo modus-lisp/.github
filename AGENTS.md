@@ -153,3 +153,63 @@ So:
 Compare it with a sibling first: the same algorithm in another repo, or the same code
 on the other Lisp. A primitive that is slow everywhere is a fact about the primitive.
 A primitive that is slow in one place is usually a fact about how it was called there.
+
+## 6. Every repo: commands, tests, CI
+
+The org's code is meant to run on a Lisp machine, with no shell and no Python. So the
+things people and CI run are Lisp files, and every repo looks the same from outside.
+cl-nostr is the worked example: `bin/cl-nostr`, `bin/test`, `src/cli.lisp`,
+`inspect/cli-test.lisp`, `.github/workflows/gates.yml`.
+
+**Each repo has:**
+
+- `README.md`: what it is, a quick start, `bin/test`, and its commands.
+- `LICENSE`: MIT. A port of copyleft code gets rewritten from the published algorithm instead.
+- `bin/test`: every offline test, in about a minute or less; exits 0 only if all pass.
+- `.github/workflows/gates.yml`: runs `bin/test` and each command's `--help`.
+
+**Commands are `bin/NAME`, written in Lisp,** with no `.lisp` or `.sh` suffix. The
+first line runs the file on `$LISP`, and to Lisp it is a string and a comment, so the
+same file is also plain Lisp that a running image can `LOAD`:
+
+```lisp
+":" ; exec "${LISP:-sbcl}" --script "$0" "$@"
+```
+
+Never `#!`: neither SBCL's nor Modus's `LOAD` accepts it. Never a bare `sbcl`
+anywhere, in scripts, CI or docs. Use `$LISP`, which defaults to `sbcl`.
+
+Then `(require :asdf)`, load `~/quicklisp/setup.lisp` if it exists (`--script` skips
+init files), and point ASDF at the repo's parent directory, which holds the workspace,
+or CI's checkouts:
+
+```lisp
+(asdf:initialize-source-registry
+ `(:source-registry (:tree ,(uiop:pathname-parent-directory-pathname repo))
+                    (:exclude "vendor" "deps" ".claude" ".git") :inherit-configuration))
+```
+
+**The command's body lives in the system, not in `bin/`:** a `main` function that
+takes the argument list and *returns* an exit code. It never quits. `bin/NAME` ends
+with `(uiop:quit (main (uiop:command-line-arguments)))`. So tests, and a Lisp machine,
+call `(main '("--help"))` in the image without starting a process.
+
+**Usage text and exit codes are the same everywhere:**
+
+- `-h` / `--help` prints usage on stdout and exits 0. Usage starts with
+  `usage: NAME ...`, says what the command does in a sentence or two, then lists
+  options and the environment variables it reads, `LISP` among them.
+- A bad argument prints a one-line error and the usage on stderr, and exits 2.
+- A failure at run time prints a message, not a backtrace, and exits 1.
+
+**Tests:** `bin/test` runs `(asdf:test-system "REPO")`. A failure must *signal an
+error*, because `test-op` ignores what `perform` returns. A `run` that returns NIL on
+failure passes the suite. Include a test that calls each command's `main` with
+`--help` and with a bad argument. Anything that needs the network, a display or
+hardware stays out of `bin/test`. Leave it as a program somebody runs by hand, and say
+so in the README.
+
+**CI:** keep `gates.yml`'s shape (sibling checkouts, SBCL, Quicklisp with retries),
+with `env: LISP: sbcl` and `timeout-minutes: 15` on the job. Its steps are `bin/test`,
+then `bin/NAME --help` for each command. A suite that needs more than a few minutes
+on a runner is too slow for the gate: split off the slow part and run it by hand.
