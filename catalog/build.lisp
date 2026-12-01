@@ -83,8 +83,25 @@
                                            #'string<)
                                      (enough-namestring file *root*)))))
 
+(defvar *org* (or (sb-ext:posix-getenv "MODUS_ORG") "modus-lisp"))
+
+(defun in-org-p (dir)
+  "Is DIR a clone of one of the org's own repositories (its origin on github.com/*ORG*)?  A
+   workspace holds other clones too -- somebody's own projects beside the org's -- and this file
+   is published with the org, so what is not the org's is not this catalog's to list.  The same
+   rule as modus-lisp.github.io's bin/week (IN_ORG)."
+  (let ((url (ignore-errors
+              (string-trim '(#\Space #\Newline #\Return)
+                           (with-output-to-string (o)
+                             (sb-ext:run-program "git" (list "-C" (namestring dir) "remote" "get-url" "origin")
+                                                 :search t :output o :error nil))))))
+    (and url
+         (or (search (format nil "github.com/~a/" *org*) url)
+             (search (format nil "github.com:~a/" *org*) url))
+         t)))
+
 (defun repos ()
-  (sort (remove-if-not (lambda (d) (probe-file (merge-pathnames ".git" d)))
+  (sort (remove-if-not (lambda (d) (and (probe-file (merge-pathnames ".git" d)) (in-org-p d)))
                        (directory (merge-pathnames "*/" *root*)))
         #'string< :key (lambda (d) (car (last (pathname-directory d))))))
 
